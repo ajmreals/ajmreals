@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reel Estate</title>
+<style>
+  :root{--bg:#0c0e17;--card:#171a29;--line:#2a2f45;--fg:#eef0f8;--mute:#8e94b0;--acc:#ff5d8f;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}
+  canvas{display:block;position:absolute;left:0;top:0}
+  .ov{position:fixed;inset:0;display:none;overflow:auto;background:#0c0e17;padding:20px}
+  .ov.show{display:block}
+  h1{margin:0;font-size:44px;letter-spacing:1px}
+  h1 span{color:var(--acc)}
+  h2{margin:0 0 8px;font-size:18px}
+  button{font:inherit;color:var(--fg);background:#262b44;border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+  button:hover{background:#31375a}
+  button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700;padding:12px 22px;font-size:17px}
+  button.pri:hover{filter:brightness(1.1)}
+  .wrap{max-width:900px;margin:0 auto}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .keys span{display:inline-block;background:#262b44;border:1px solid var(--line);border-radius:5px;padding:1px 7px;margin:2px 2px 2px 0;font-size:13px}
+  .mute{color:var(--mute)}
+  /* editor */
+  .ed{display:grid;grid-template-columns:230px 1fr 230px;gap:14px;max-width:1150px;margin:0 auto;height:calc(100vh - 40px)}
+  .col{display:flex;flex-direction:column;gap:10px;min-height:0}
+  #pv{position:relative;width:216px;height:384px;border:6px solid #000;border-radius:26px;overflow:hidden;background:#000;margin:0 auto}
+  #pv img{width:100%;height:100%;object-fit:cover;display:block}
+  #pvtitle{position:absolute;top:30px;left:0;right:0;text-align:center;font-weight:900;font-size:24px;text-shadow:0 2px 8px #000;padding:0 10px}
+  #pvcap{position:absolute;bottom:30px;left:0;right:0;text-align:center;font-weight:700;font-size:15px}
+  #pvcap b{background:rgba(0,0,0,.6);padding:3px 10px;border-radius:99px}
+  #tl{overflow:auto;display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;padding-right:4px}
+  .card{display:grid;grid-template-columns:54px 1fr auto;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px}
+  .card.off{opacity:.35}
+  .card img{width:54px;height:96px;object-fit:cover;border-radius:6px;background:#000}
+  .card .t{font-weight:700}
+  .card small{color:var(--mute)}
+  .bar{display:flex;gap:1px;height:16px;margin-top:6px}
+  .bar i{flex:1;max-width:6px;min-width:2px;border-radius:1px}
+  .btns{display:grid;grid-template-columns:repeat(3,34px);gap:4px}
+  .btns button{padding:6px 0;font-size:13px}
+  .opt label{display:block;padding:5px 8px;border-radius:6px;cursor:pointer;font-size:14px}
+  .opt label:hover{background:#262b44}
+  .opt input{margin-right:6px;accent-color:var(--acc)}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 4px 0 8px;vertical-align:-1px}
+  /* result */
+  .grade{font-size:96px;font-weight:900;line-height:1}
+  .bars div.r{display:grid;grid-template-columns:130px 1fr 54px;gap:8px;align-items:center;margin:5px 0;font-size:14px}
+  .meter{height:8px;background:#262b44;border-radius:99px;overflow:hidden}
+  .meter b{display:block;height:100%;background:var(--acc)}
+  .cm{padding:8px 10px;border-radius:8px;background:#11142080;margin:6px 0;font-size:14px}
+  @media(max-width:900px){.ed{grid-template-columns:1fr;height:auto}.grid2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="brief" class="ov show"></div>
+<div id="edit" class="ov"></div>
+<div id="result" class="ov"></div>
+
+<script>
+'use strict';
+// =====================================================================================
+//  REEL ESTATE — walk the listing, record it on your phone, edit it, post it.
+// =====================================================================================
+const $ = id => document.getElementById(id);
+const W = 960, H = 540, COLS = 480, SLICE = W / COLS;
+const PW = 270, PH = 480, PX = (W - PW) / 2, PY = (H - PH) / 2;      // the phone's screen (9:16)
+const cv = $('c'), ctx = cv.getContext('2d');
+cv.width = W; cv.height = H;
+function fit(){ const s = Math.min(innerWidth / W, innerHeight / H); cv.style.width = W*s+'px'; cv.style.height = H*s+'px';
+  cv.style.left = (innerWidth - W*s)/2 + 'px'; cv.style.top = (innerHeight - H*s)/2 + 'px'; }
+addEventListener('resize', fit); fit();
+
+// ---------- audio ----------
+let ac;
+function tone(f, d = .1, type = 'square', v = .05, slide = 0){
+  try{ ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.value = f; if(slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, f + slide), ac.currentTime + d);
+    g.gain.value = v; g.gain.exponentialRampToValueAtTime(.0008, ac.currentTime + d);
+    o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + d);
+  }catch(e){}
+}
+const mid = n => 440 * Math.pow(2, (n - 69) / 12);
+const MUSIC = {
+  lofi: {bpm:78,  wave:'triangle', vol:.07, pat:[0,2,1,3,2,1,3,2], chords:[[57,60,64,67],[50,53,57,60],[55,59,62,65],[52,55,59,62]], bass:1, len:.4},
+  pop:  {bpm:122, wave:'square',   vol:.035,pat:[0,1,2,3,2,1,2,3], chords:[[60,64,67,72],[65,69,72,77],[67,71,74,79],[57,60,64,69]], bass:1, len:.14},
+  luxe: {bpm:62,  wave:'sine',     vol:.09, pat:[0,4,2,4,1,4,3,4], chords:[[62,66,69,74],[59,62,66,71],[55,59,62,67],[57,61,64,69]], bass:1, len:1.1},
+};
+let musicTimer = null;
+function stopMusic(){ clearInterval(musicTimer); musicTimer = null; }
+function playMusic(k){
+  stopMusic(); const m = MUSIC[k]; if(!m) return; let step = 0;
+  const tick = () => { const ch = m.chords[Math.floor(step / 8) % m.chords.length]; const i = m.pat[step % 8];
+    if(i < 4) tone(mid(ch[i]), m.len, m.wave, m.vol);
+    if(step % 8 === 0) tone(mid(ch[0] - 24), .9, 'sine', .09); step++; };
+  tick(); musicTimer = setInterval(tick, 60000 / m.bpm / 2);
+}
+
+// ---------- the house ----------
+const MW = 24, MH = 16;
+const ROOMS = [
+  {id:'living', name:'Living room',   t:1, x0:1,  y0:6, x1:10, y1:14},
+  {id:'kitchen',name:'Kitchen',       t:4, x0:12, y0:6, x1:22, y1:14},
+  {id:'bed',    name:'Primary suite', t:2, x0:1,  y0:1, x1:7,  y1:4},
+  {id:'bath',   name:'Bathroom',      t:3, x0:9,  y0:1, x1:13, y1:4},
+  {id:'yard',   name:'Backyard',      t:5, x0:15, y0:1, x1:22, y1:4},
+];
+const map = Array.from({length:MH}, () => Array(MW).fill(9));
+for(const r of ROOMS) for(let y = r.y0-1; y <= r.y1+1; y++) for(let x = r.x0-1; x <= r.x1+1; x++) if(map[y][x] === 9) map[y][x] = r.t;
+for(const r of ROOMS) for(let y = r.y0; y <= r.y1; y++) for(let x = r.x0; x <= r.x1; x++) map[y][x] = 0;
+[[11,9],[11,10],[11,11],[4,5],[10,5],[19,5]].forEach(([x,y]) => map[y][x] = 0);   // doorways
+const roomOf = (x, y) => ROOMS.find(r => x >= r.x0 && x < r.x1+1 && y >= r.y0 && y < r.y1+1) || null;
+const roomByType = t => ROOMS.find(r => r.t === t);
+
+// things you can find in the house
+const HEROES = [
+  {id:'fire',   name:'Fireplace',        emoji:'🔥', x:1.9,  y:8.5,  s:.8,  room:'living'},
+  {id:'sofa',   name:'Open living room', emoji:'🛋️', x:5.5,  y:10.2, s:1.3, room:'living'},
+  {id:'island', name:'Quartz island',    emoji:'🍳', x:16.5, y:10.5, s:1.1, room:'kitchen'},
+  {id:'fridge', name:'Chef appliances',  emoji:'🧊', x:21.4, y:7.3,  s:1.1, room:'kitchen'},
+  {id:'bed',    name:'Primary bed',      emoji:'🛏️', x:3.5,  y:2.2,  s:1.3, room:'bed'},
+  {id:'closet', name:'Walk-in closet',   emoji:'👗', x:6.7,  y:3.3,  s:1.0, room:'bed'},
+  {id:'tub',    name:'Soaker tub',       emoji:'🛁', x:11,   y:1.9,  s:1.2, room:'bath'},
+  {id:'pool',   name:'Pool',             emoji:'🏊', x:17.5, y:2.8,  s:1.5, room:'yard'},
+  {id:'grill',  name:'Patio & grill',    emoji:'🍔', x:21.2, y:3.6,  s:.9,  room:'yard'},
+];
+const FLAWS = [
+  {id:'laundry',name:'Pile of laundry',  emoji:'🧺', x:2.4,  y:13.2, s:.8, w:1,  room:'living'},
+  {id:'dishes', name:'Dirty dishes',     emoji:'🍽️', x:13.6, y:7.6,  s:.7, w:1,  room:'kitchen'},
+  {id:'socks',  name:'Dirty socks',      emoji:'🧦', x:1.9,  y:3.8,  s:.6, w:1,  room:'bed'},
+  {id:'tbrush', name:'Messy counter',    emoji:'🪥', x:12.4, y:3.5,  s:.6, w:1,  room:'bath'},
+  {id:'trash',  name:'Trash cans',       emoji:'🗑️', x:21.4, y:1.7,  s:.8, w:1,  room:'yard'},
+  {id:'dog',    name:'Dog photobomb',    emoji:'🐕', x:7.5,  y:12.0, s:.7, w:.5, room:'living', dog:true},
+];
+const subjectName = id => (HEROES.find(h => h.id === id) || {}).name;
+
+// buyer personas — each wants something different
+const PERSONAS = [
+  {name:'The Parkers', emoji:'👨‍👩‍👧', desc:'young family with two kids',   want:'Room for the kids, a big kitchen and a backyard for BBQs.',           fav:['island','fridge','pool','grill','sofa'], music:'pop',  filter:'bright'},
+  {name:'Marcus',      emoji:'🥂',    desc:'downsizing executive',         want:'A luxury retreat: the closet, the soaker tub and a fireplace.',        fav:['tub','closet','bed','fire'],             music:'luxe', filter:'cinematic'},
+  {name:'Jess',        emoji:'💻',    desc:'remote worker who loves cozy', want:'A warm, cozy vibe: fireplace, comfy living room, a great bedroom.',    fav:['fire','sofa','bed','island'],            music:'lofi', filter:'warm'},
+];
+const MUSIC_LABEL = {none:'No music', lofi:'Lo-fi chill (cozy)', pop:'Upbeat pop (fun)', luxe:'Luxe piano (elegant)'};
+const FILTERS = {natural:'none', warm:'sepia(.35) saturate(1.25) hue-rotate(-10deg)', bright:'brightness(1.15) saturate(1.15)', cinematic:'contrast(1.25) saturate(.8) brightness(.9)'};
+const TITLES = ['Just Listed!', 'Open House Tour', 'Welcome Home 🏡', 'Price Drop 🔥'];
+
+// ---------- game state ----------
+let phase = 'brief', persona, asking, P, items, lights, dl, footage, rec, recT, sampleAcc, shakeS, turnRate, lastThumb, pendingSample, toastMsg = '', toastT = 0, tAll = 0, dragDelta = 0, lastRoom;
+let shots = [], opts;
+const DAY = 270;            // seconds of daylight
+const MAXFOOTAGE = 450;     // samples (90s)
+const best0 = +(localStorage.getItem('rees_best') || 0);
+
+function newListing(){
+  persona = PERSONAS[Math.floor(Math.random() * PERSONAS.length)];
+  asking = (549 + Math.floor(Math.random() * 35) * 10) * 1000;
+  P = {x:5.5, y:14.0, a:-Math.PI / 2};
+  items = [...HEROES.map(h => ({...h, kind:'hero'})), ...FLAWS.map(f => ({...f, kind:'flaw'}))];
+  lights = {1:true, 4:false, 2:false, 3:false, 5:true};
+  dl = 1; footage = []; rec = false; recT = 0; sampleAcc = 0; shakeS = 0; turnRate = 0; lastThumb = null; pendingSample = null; lastRoom = ROOMS[0];
+  opts = {music:'none', filter:'natural', title:TITLES[0], caps:true};
+  shots = [];
+}
+const dog = () => items.find(i => i.dog);
+let dogPath = [];
+
+function toast(m){ toastMsg = m; toastT = 2.8; }
+
+// ---------- input ----------
+const keys = {};
+addEventListener('keydown', e => {
+  if(phase !== 'shoot') return;
+  keys[e.code] = true;
+  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+  if(e.repeat) return;
+  if(e.code === 'Space' || e.code === 'KeyR') toggleRec();
+  if(e.code === 'KeyE') interact();
+  if(e.code === 'Enter') finishShoot();
+});
+addEventListener('keyup', e => keys[e.code] = false);
+let dragging = false;
+cv.addEventListener('pointerdown', e => { dragging = true; });
+addEventListener('pointerup', () => dragging = false);
+addEventListener('pointermove', e => { if(dragging && phase === 'shoot') dragDelta += e.movementX * .005; });
+
+// ---------- lighting ----------
+const roomLight = t => t === 5 ? (.3 + .7 * dl) : (lights[t] ? 1 : .4) * (.88 + .12 * dl);
+
+function interact(){
+  const p = items.filter(i => i.kind === 'flaw' && !i.removed && Math.hypot(i.x - P.x, i.y - P.y) < 1.9)
+                 .sort((a, b) => Math.hypot(a.x-P.x, a.y-P.y) - Math.hypot(b.x-P.x, b.y-P.y))[0];
+  if(p){ p.removed = true; dl = Math.max(0, dl - 5 / DAY); tone(520, .12, 'triangle', .06, 400); toast(`Tidied: ${p.name}  (−5s daylight)`); return; }
+  const r = roomOf(P.x, P.y) || lastRoom;
+  if(r.t === 5){ toast('The yard has no light switch — it\'s the sun!'); return; }
+  lights[r.t] = !lights[r.t]; dl = Math.max(0, dl - 1 / DAY); tone(lights[r.t] ? 700 : 400, .06, 'square', .05);
+  toast(`${r.name} light ${lights[r.t] ? 'ON 💡' : 'OFF'}`);
+}
+
+// ---------- player ----------
+function canStand(x, y){ const r = .22; return !(map[Math.floor(y - r)][Math.floor(x - r)] || map[Math.floor(y - r)][Math.floor(x + r)] || map[Math.floor(y + r)][Math.floor(x - r)] || map[Math.floor(y + r)][Math.floor(x + r)]); }
+
+function update(dt){
+  tAll += dt; if(toastT > 0) toastT -= dt;
+  if(phase !== 'shoot') return;
+  dl = Math.max(0, dl - dt / DAY);
+  const turn = ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0)) * 1.5;
+  P.a += turn * dt + dragDelta; const rate = turn + dragDelta / Math.max(dt, .001); dragDelta = 0;
+  turnRate += (rate - turnRate) * .2;
+  const run = keys.ShiftLeft || keys.ShiftRight, sp = run ? 3.6 : 2.0;
+  let fx = 0, fy = 0;
+  if(keys.KeyW) fy += 1; if(keys.KeyS) fy -= 1; if(keys.KeyD) fx += 1; if(keys.KeyA) fx -= 1;
+  const len = Math.hypot(fx, fy) || 1, dx = Math.cos(P.a), dy = Math.sin(P.a);
+  const mx = (dx * fy - dy * fx) / len * sp * dt, my = (dy * fy + dx * fx) / len * sp * dt;
+  if(canStand(P.x + mx, P.y)) P.x += mx; if(canStand(P.x, P.y + my)) P.y += my;
+  const speed = (fx || fy) ? sp : 0;
+  const now = Math.min(1, speed / 3.6 * .55 + (run && speed ? .15 : 0) + Math.abs(turnRate) / 2.2 * .6);
+  shakeS += (now - shakeS) * .15;
+  const r = roomOf(P.x, P.y); if(r) lastRoom = r;
+
+  // dog wanders (living room + kitchen)
+  const d = dog();
+  if(d && !d.removed){
+    if(!dogPath.length){ const r2 = ROOMS[Math.random() < .5 ? 0 : 1], here = roomOf(d.x, d.y);
+      const tgt = [r2.x0 + .8 + Math.random() * (r2.x1 - r2.x0 - 1), r2.y0 + .8 + Math.random() * (r2.y1 - r2.y0 - 1)];
+      dogPath = here && here !== r2 ? [[11.5, 10.5], [here.id === 'living' ? 12.5 : 10, 10.5], tgt].slice(0, 3) : [tgt];
+      if(here && here !== r2) dogPath = [[here.id === 'living' ? 10.5 : 12.5, 10.5], [here.id === 'living' ? 12.5 : 10.5, 10.5], tgt]; }
+    const [tx, ty] = dogPath[0], dd = Math.hypot(tx - d.x, ty - d.y);
+    if(dd < .15){ dogPath.shift(); if(!dogPath.length) dogPath = [], d.pause = (d.pause || 0); } else { d.x += (tx - d.x) / dd * .9 * dt; d.y += (ty - d.y) / dd * .9 * dt; }
+    if(Math.random() < dt * .08 && Math.hypot(d.x - P.x, d.y - P.y) < 6) { tone(300, .12, 'sawtooth', .05, -100); setTimeout(() => tone(280, .12, 'sawtooth', .05, -100), 150); }
+  }
+
+  if(rec){
+    recT += dt; sampleAcc += dt;
+    while(sampleAcc >= .2){ sampleAcc -= .2; takeSample(); }
+    if(footage.length >= MAXFOOTAGE){ toast('Storage full!'); finishShoot(); }
+  }
+  if(dl <= 0){ toast('The sun has set — time to edit!'); finishShoot(); }
+}
+
+// ---------- rendering ----------
+const WALLC = {1:[218,196,160], 2:[150,176,214], 3:[130,206,194], 4:[232,194,120], 5:[110,180,100], 9:[130,130,140]};
+const zbuf = new Float32Array(COLS);
+const emojiCache = {};
+function emojiCanvas(e, dim){
+  const k = e + dim; if(emojiCache[k]) return emojiCache[k];
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  g.font = '100px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e, 64, 70);
+  if(dim){ g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(10,10,30,.55)'; g.fillRect(0, 0, 128, 128); }
+  return emojiCache[k] = c;
+}
+const tint = (c, m) => `rgb(${c[0] * m | 0},${c[1] * m | 0},${c[2] * m | 0})`;
+
+function renderScene(shx, shy){
+  const cr = roomOf(P.x, P.y) || lastRoom, hz = H / 2 + shy;
+  const lCur = roomLight(cr.t);
+  // ceiling & floor
+  let g = ctx.createLinearGradient(0, 0, 0, hz);
+  if(cr.t === 5){ const sun = 1 - dl; g.addColorStop(0, tint([90 + 140 * sun, 150 - 30 * sun, 230 - 120 * sun], .4 + .6 * dl)); g.addColorStop(1, tint([200 + 50 * sun, 225 - 70 * sun, 250 - 150 * sun], .5 + .5 * dl)); }
+  else { g.addColorStop(0, tint([215, 212, 205], lCur * .85)); g.addColorStop(1, tint([240, 238, 232], lCur)); }
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, hz);
+  const fc = cr.t === 5 ? [78, 150, 66] : (cr.t === 4 || cr.t === 3) ? [168, 178, 190] : [150, 108, 72];
+  g = ctx.createLinearGradient(0, hz, 0, H);
+  g.addColorStop(0, tint(fc, lCur * .45)); g.addColorStop(1, tint(fc, lCur * 1.0));
+  ctx.fillStyle = g; ctx.fillRect(0, hz, W, H - hz);
+
+  // walls (DDA raycast)
+  const dx = Math.cos(P.a), dy = Math.sin(P.a), px = -dy * .66, py = dx * .66;
+  for(let i = 0; i < COLS; i++){
+    const cx = 2 * i / COLS - 1, rdx = dx + px * cx, rdy = dy + py * cx;
+    let mx = Math.floor(P.x), my = Math.floor(P.y);
+    const ddx = Math.abs(1 / (rdx || 1e-9)), ddy = Math.abs(1 / (rdy || 1e-9));
+    let sx, sy, sdx, sdy, side = 0, type = 0;
+    if(rdx < 0){ sx = -1; sdx = (P.x - mx) * ddx; } else { sx = 1; sdx = (mx + 1 - P.x) * ddx; }
+    if(rdy < 0){ sy = -1; sdy = (P.y - my) * ddy; } else { sy = 1; sdy = (my + 1 - P.y) * ddy; }
+    for(let n = 0; n < 40; n++){
+      if(sdx < sdy){ sdx += ddx; mx += sx; side = 0; } else { sdy += ddy; my += sy; side = 1; }
+      if(mx < 0 || my < 0 || mx >= MW || my >= MH){ type = 9; break; }
+      if(map[my][mx]){ type = map[my][mx]; break; }
+    }
+    const perp = Math.max(.05, side === 0 ? sdx - ddx : sdy - ddy);
+    zbuf[i] = perp;
+    const lh = H / perp, top = hz - lh / 2;
+    const m = roomLight(type) * (side ? .8 : 1) * Math.max(.4, 1.1 - perp * .05);
+    const c = WALLC[type] || WALLC[9];
+    ctx.fillStyle = tint(c, m); ctx.fillRect(i * SLICE, top, SLICE + .5, lh);
+    ctx.fillStyle = tint(c, m * .6); ctx.fillRect(i * SLICE, top + lh * .94, SLICE + .5, lh * .06);          // baseboard
+    ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(i * SLICE, top, SLICE + .5, Math.max(1, lh * .02)); // crown
+  }
+}
+
+function proj(s){
+  const dx = Math.cos(P.a), dy = Math.sin(P.a), px = -dy * .66, py = dx * .66, inv = 1 / (px * dy - dx * py);
+  const rx = s.x - P.x, ry = s.y - P.y;
+  const tx = inv * (dy * rx - dx * ry), ty = inv * (-py * rx + px * ry);
+  return {sx: W / 2 * (1 + tx / ty), ty};
+}
+function visible(s, pr){ const col = Math.max(0, Math.min(COLS - 1, Math.floor(pr.sx / SLICE))); return pr.ty < zbuf[col] + .35; }
+
+function renderSprites(shx, shy){
+  const hz = H / 2 + shy;
+  const list = items.filter(s => !s.removed).map(s => ({s, ...proj(s)})).filter(o => o.ty > .25).sort((a, b) => b.ty - a.ty);
+  for(const {s, sx, ty} of list){
+    const unit = H / ty, size = unit * s.s * .9, bottom = hz + unit / 2, top = bottom - size, left = sx - size / 2;
+    const rm = ROOMS.find(r => r.id === s.room), dim = roomLight(rm.t) < .8 ? 1 : 0;
+    ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(sx, bottom, size * .38, size * .08, 0, 0, 6.3); ctx.fill();
+    const cvs = emojiCanvas(s.emoji, dim);
+    for(let x = Math.floor(left / SLICE) * SLICE; x < left + size; x += SLICE){
+      const col = Math.floor(x / SLICE); if(col < 0 || col >= COLS || ty >= zbuf[col]) continue;
+      const u = (x - left) / size * 128; if(u < 0 || u >= 128) continue;
+      ctx.drawImage(cvs, u, 0, Math.max(1, SLICE / size * 128), 128, x, top, SLICE + .5, size);
+    }
+  }
+}
+
+function render(){
+  const sh = shakeS, shx = Math.sin(tAll * 41) * sh * 5, shy = Math.cos(tAll * 33) * sh * 5 + (shakeS > .05 ? Math.sin(tAll * 11) * 2 : 0);
+  ctx.save(); ctx.translate(shx, 0);
+  renderScene(shx, shy); renderSprites(shx, shy);
+  ctx.restore();
+  if(pendingSample){           // grab the phone's pixels for the editor
+    const c = document.createElement('canvas'); c.width = 108; c.height = 192; c.getContext('2d').drawImage(cv, PX, PY, PW, PH, 0, 0, 108, 192);
+    lastThumb = c; pendingSample.thumb = c; pendingSample = null;
+  }
+  drawHUD();
+}
+
+function rr(x, y, w, h, r){ ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function txt(s, x, y, sz = 16, c = '#fff', a = 'center', b = false){ ctx.fillStyle = c; ctx.font = `${b ? 'bold ' : ''}${sz}px system-ui,sans-serif`; ctx.textAlign = a; ctx.fillText(s, x, y); }
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+function drawHUD(){
+  ctx.fillStyle = 'rgba(8,10,20,.62)';
+  ctx.fillRect(0, 0, W, PY); ctx.fillRect(0, PY + PH, W, H - PY - PH); ctx.fillRect(0, PY, PX, PH); ctx.fillRect(PX + PW, PY, W - PX - PW, PH);
+  ctx.lineWidth = 12; ctx.strokeStyle = '#05060c'; rr(PX - 6, PY - 6, PW + 12, PH + 12, 30); ctx.stroke();
+  ctx.lineWidth = 2; ctx.strokeStyle = rec ? '#ff3b3b' : '#3a4060'; rr(PX, PY, PW, PH, 22); ctx.stroke();
+  // grid
+  ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 1; ctx.beginPath();
+  for(let i = 1; i < 3; i++){ ctx.moveTo(PX + PW * i / 3, PY + 8); ctx.lineTo(PX + PW * i / 3, PY + PH - 8); ctx.moveTo(PX + 8, PY + PH * i / 3); ctx.lineTo(PX + PW - 8, PY + PH * i / 3); } ctx.stroke();
+  // rec status
+  if(rec){ if(Math.floor(tAll * 2) % 2 === 0){ ctx.fillStyle = '#ff3b3b'; ctx.beginPath(); ctx.arc(PX + 22, PY + 24, 6, 0, 6.3); ctx.fill(); } txt(mmss(recT), PX + 34, PY + 29, 15, '#fff', 'left', true); }
+  else txt('Press SPACE to record', PX + PW / 2, PY + 29, 13, '#ffffffcc');
+  // stability meter
+  const st = 1 - Math.min(1, shakeS * 1.3), stc = st > .65 ? '#4ade80' : st > .4 ? '#fbbf24' : '#f87171';
+  txt('STEADY', PX + PW - 12, PY + 29, 10, '#ffffffaa', 'right', true);
+  ctx.fillStyle = '#00000088'; ctx.fillRect(PX + PW - 62, PY + 36, 50, 5); ctx.fillStyle = stc; ctx.fillRect(PX + PW - 62, PY + 36, 50 * st, 5);
+  // AI tag
+  const f = analyze();
+  if(f.flaws.length){ rr(PX + 14, PY + PH - 62, PW - 28, 24, 12); ctx.fillStyle = '#f87171dd'; ctx.fill(); txt('⚠ In frame: ' + f.flaws[0].name, PX + PW / 2, PY + PH - 45, 13, '#fff', 'center', true); }
+  if(f.subject){ rr(PX + 14, PY + PH - 34, PW - 28, 24, 12); ctx.fillStyle = (f.lit < .6 ? '#fbbf24dd' : '#4ade80dd'); ctx.fill();
+    txt((f.lit < .6 ? '💡 Too dark: ' : '★ ') + f.subject.name + (persona.fav.includes(f.subject.id) ? '  (buyer fav!)' : ''), PX + PW / 2, PY + PH - 17, 13, '#0b1020', 'center', true); }
+  // outside-the-phone HUD
+  const r = roomOf(P.x, P.y) || lastRoom;
+  txt('☀ Daylight', 20, 30, 14, '#fde68a', 'left', true);
+  ctx.fillStyle = '#ffffff22'; ctx.fillRect(20, 40, 200, 8); ctx.fillStyle = dl > .25 ? '#fbbf24' : '#f87171'; ctx.fillRect(20, 40, 200 * dl, 8);
+  txt(`🎬 Footage ${mmss(footage.length * .2)}`, 20, 76, 14, '#fff', 'left', true);
+  txt('📍 ' + r.name, 20, 100, 14, '#c7cbe0', 'left');
+  if(r.t !== 5 && !lights[r.t]) txt('💡 Lights off — press E', 20, 124, 14, '#fbbf24', 'left', true);
+  const near = items.find(i => i.kind === 'flaw' && !i.removed && Math.hypot(i.x - P.x, i.y - P.y) < 1.9);
+  if(near) txt(`🧹 Press E to tidy: ${near.name}`, 20, 148, 14, '#f87171', 'left', true);
+  txt(`Buyer: ${persona.emoji} ${persona.name}`, W - 20, 30, 14, '#fff', 'right', true);
+  txt(persona.want, W - 20, 52, 12, '#c7cbe0', 'right');
+  const ctl = ['WASD move', '←/→ or drag: look', 'SHIFT: run (shaky!)', 'SPACE: record', 'E: tidy / lights', 'ENTER: finish & edit'];
+  ctl.forEach((c, i) => txt(c, W - 20, H - 18 - (ctl.length - 1 - i) * 20, 12, '#9aa0bd', 'right'));
+  if(toastT > 0){ ctx.globalAlpha = Math.min(1, toastT); rr(W / 2 - 190, H - 52, 380, 34, 17); ctx.fillStyle = '#000000cc'; ctx.fill(); txt(toastMsg, W / 2, H - 30, 15, '#fff', 'center', true); ctx.globalAlpha = 1; }
+}
+
+// ---------- what is the camera seeing? ----------
+function analyze(){
+  const out = {subject:null, flaws:[], lit:roomLight((roomOf(P.x, P.y) || lastRoom).t)};
+  let bestD = 1e9;
+  for(const s of items){
+    if(s.removed) continue;
+    const pr = proj(s); if(pr.ty < .5 || pr.ty > 9) continue;
+    if(pr.sx < PX || pr.sx > PX + PW || !visible(s, pr)) continue;
+    if(s.kind === 'flaw') out.flaws.push(s);
+    else { const off = Math.abs(pr.sx - W / 2); if(off < PW * .3 && pr.ty > .9 && pr.ty < 7.5 && off < bestD){ bestD = off; out.subject = s; } }
+  }
+  if(out.subject) out.lit = roomLight(roomByType(ROOMS.find(r => r.id === out.subject.room).t).t);
+  return out;
+}
+
+// ---------- recording ----------
+function toggleRec(){
+  rec = !rec; tone(rec ? 880 : 440, .15, 'sine', .08);
+  toast(rec ? '🔴 Recording…' : '⏹ Stopped. Keep exploring or press ENTER to edit.');
+}
+function takeSample(){
+  const f = analyze(), r = roomOf(P.x, P.y) || lastRoom;
+  const prev = footage[footage.length - 1];
+  const s = {sub:f.subject ? f.subject.id : null, room:r.id, flaws:f.flaws.map(x => x.id), shake:shakeS, lit:f.lit, thumb:lastThumb};
+  if(!prev || footage.length % 2 === 0 || prev.sub !== s.sub) pendingSample = s;
+  footage.push(s);
+}
+function finishShoot(){
+  if(phase !== 'shoot') return;
+  if(footage.length < 10){ toast('Record at least a couple of seconds first! (SPACE)'); return; }
+  rec = false; phase = 'edit'; for(const k in keys) keys[k] = false;
+  buildShots(); buildEditor(); $('edit').classList.add('show');
+}
+
+// ---------- editor ----------
+function buildShots(){
+  const groups = [];
+  for(const s of footage){
+    const key = s.sub ? 'S:' + s.sub : 'R:' + s.room, g = groups[groups.length - 1];
+    if(g && g.key === key) g.samples.push(s); else groups.push({key, samples:[s]});
+  }
+  shots = groups.filter(g => g.samples.length >= 3).map((g, i) => {
+    const s0 = g.samples[0], sub = s0.sub, room = ROOMS.find(r => r.id === s0.room);
+    return {id:i, key:g.key, sub, room:room.id, roomName:room.name, samples:g.samples, speed:1, on:true,
+            title: sub ? subjectName(sub) : room.name + ' walk-through'};
+  });
+}
+const thumbURL = c => c ? (c._u || (c._u = c.toDataURL('image/jpeg', .7))) : '';
+const dur = s => s.samples.length * .2 / s.speed;
+function sampleColor(s){ return s.flaws.length ? '#f87171' : s.shake > .45 ? '#fb923c' : s.lit < .6 ? '#4b5563' : s.sub ? '#4ade80' : '#60a5fa'; }
+
+function buildEditor(){
+  $('edit').innerHTML = `
+  <div class="ed">
+    <div class="col">
+      <div id="pv"><img id="pvimg" alt=""><div id="pvtitle"></div><div id="pvcap"></div></div>
+      <div style="text-align:center"><button id="bPrev">▶ Preview (3× speed)</button></div>
+      <div class="mute" style="font-size:12px;text-align:center" id="pvinfo">Press preview to watch your cut with music.</div>
+      <div style="flex:1"></div>
+      <button id="bBack">◀ Back to shooting</button>
+    </div>
+    <div class="col">
+      <div><h2>🎞 Timeline</h2>
+        <div class="mute" style="font-size:13px">Cut the bad bits! Use ✂ to trim ends, ↑↓ to reorder, 👁 to hide a clip, ⏩ to speed it up. <span class="legend"><i style="background:#4ade80"></i>feature <i style="background:#60a5fa"></i>b-roll <i style="background:#f87171"></i>mess in frame <i style="background:#fb923c"></i>shaky <i style="background:#4b5563"></i>dark</span></div>
+        <div id="tot" style="margin-top:6px;font-weight:700"></div></div>
+      <div id="tl"></div>
+    </div>
+    <div class="col">
+      <div class="panel opt"><h2>🎵 Music</h2>${Object.keys(MUSIC_LABEL).map(k => `<label><input type="radio" name="mu" value="${k}" ${opts.music === k ? 'checked' : ''}>${MUSIC_LABEL[k]}</label>`).join('')}</div>
+      <div class="panel opt"><h2>🎨 Filter</h2>${Object.keys(FILTERS).map(k => `<label><input type="radio" name="fl" value="${k}" ${opts.filter === k ? 'checked' : ''}>${k[0].toUpperCase() + k.slice(1)}</label>`).join('')}</div>
+      <div class="panel opt"><h2>🔤 Hook title</h2>${TITLES.map(k => `<label><input type="radio" name="ti" value="${k}" ${opts.title === k ? 'checked' : ''}>${k}</label>`).join('')}
+        <label><input type="checkbox" id="caps" ${opts.caps ? 'checked' : ''}>Feature captions</label></div>
+      <div style="flex:1"></div>
+      <button class="pri" id="bPost">📲 Post it!</button>
+    </div>
+  </div>`;
+  document.querySelectorAll('input[name=mu]').forEach(e => e.onchange = () => { opts.music = e.value; if(pvTimer) playMusic(opts.music); else { playMusic(opts.music); setTimeout(() => { if(!pvTimer) stopMusic(); }, 2500); } });
+  document.querySelectorAll('input[name=fl]').forEach(e => e.onchange = () => { opts.filter = e.value; $('pvimg').style.filter = FILTERS[opts.filter]; });
+  document.querySelectorAll('input[name=ti]').forEach(e => e.onchange = () => opts.title = e.value);
+  $('caps').onchange = e => opts.caps = e.target.checked;
+  $('bPrev').onclick = preview;
+  $('bBack').onclick = () => { stopPreview(); if(dl <= 0){ alert('The sun has set — no more shooting today!'); return; } $('edit').classList.remove('show'); phase = 'shoot'; };
+  $('bPost').onclick = () => { stopPreview(); publish(); };
+  $('tl').onclick = e => {
+    const b = e.target.closest('button'); if(!b) return; const i = +b.dataset.i, a = b.dataset.a, s = shots[i]; if(!s) return;
+    if(a === 'up' && i > 0) [shots[i - 1], shots[i]] = [shots[i], shots[i - 1]];
+    if(a === 'dn' && i < shots.length - 1) [shots[i + 1], shots[i]] = [shots[i], shots[i + 1]];
+    if(a === 'tl' && s.samples.length > 4) s.samples = s.samples.slice(2);
+    if(a === 'tr' && s.samples.length > 4) s.samples = s.samples.slice(0, -2);
+    if(a === 'eye') s.on = !s.on;
+    if(a === 'sp') s.speed = s.speed === 1 ? 1.5 : s.speed === 1.5 ? 2 : 1;
+    tone(600, .04, 'square', .03); renderTimeline();
+  };
+  renderTimeline();
+}
+function renderTimeline(){
+  $('tl').innerHTML = shots.length ? shots.map((s, i) => `
+    <div class="card ${s.on ? '' : 'off'}">
+      <img src="${thumbURL(s.samples[Math.floor(s.samples.length / 2)].thumb)}" alt="">
+      <div><div class="t">${s.title}</div><small>${s.roomName} · ${dur(s).toFixed(1)}s${s.speed > 1 ? ' · ' + s.speed + '×' : ''}</small>
+        <div class="bar">${s.samples.map(m => `<i style="background:${sampleColor(m)}"></i>`).join('')}</div></div>
+      <div class="btns">
+        <button data-a="up" data-i="${i}" title="Move up">↑</button><button data-a="dn" data-i="${i}" title="Move down">↓</button><button data-a="eye" data-i="${i}" title="Show/hide">👁</button>
+        <button data-a="tl" data-i="${i}" title="Trim start">✂◀</button><button data-a="tr" data-i="${i}" title="Trim end">▶✂</button><button data-a="sp" data-i="${i}" title="Speed">⏩</button>
+      </div></div>`).join('') : '<div class="panel mute">No usable footage — your clips were all too short. Go back and hold your shots for a few seconds!</div>';
+  const t = shots.filter(s => s.on).reduce((a, s) => a + dur(s), 0);
+  $('tot').innerHTML = `Runtime ${t.toFixed(1)}s <span class="mute" style="font-weight:400">· sweet spot 15–60s</span>`;
+}
+
+let pvTimer = null;
+function stopPreview(){ clearTimeout(pvTimer); pvTimer = null; stopMusic(); if($('pvtitle')){ $('pvtitle').textContent = ''; $('pvcap').innerHTML = ''; } }
+function preview(){
+  stopPreview(); const act = shots.filter(s => s.on); if(!act.length) return;
+  playMusic(opts.music); $('pvimg').style.filter = FILTERS[opts.filter];
+  let si = 0, k = 0;
+  const tick = () => {
+    const s = act[si]; if(!s){ stopPreview(); $('pvinfo').textContent = 'Preview finished.'; return; }
+    const m = s.samples[k];
+    $('pvimg').src = thumbURL(m.thumb);
+    $('pvtitle').textContent = (si === 0 && k < 8) ? opts.title : '';
+    $('pvcap').innerHTML = opts.caps && s.sub ? `<b>${s.title}</b>` : '';
+    $('pvinfo').textContent = `Clip ${si + 1}/${act.length}`;
+    if(++k >= s.samples.length){ si++; k = 0; }
+    pvTimer = setTimeout(tick, 200 / (s.speed * 3));
+  };
+  tick();
+}
+
+// ---------- judging ----------
+function evaluate(){
+  const act = shots.filter(s => s.on);
+  const all = act.flatMap(s => s.samples.map(sm => ({sm, room:s.room})));
+  const n = Math.max(1, all.length), secs = act.reduce((a, s) => a + dur(s), 0);
+  const heroNames = {}, hit = [], miss = [];
+  let got = 0, tot = 0;
+  for(const h of HEROES){
+    const w = persona.fav.includes(h.id) ? 2 : 1; tot += w;
+    const good = all.filter(a => a.sm.sub === h.id && a.sm.shake < .6 && a.sm.lit >= .6).reduce((q, a) => q + (a.sm.flaws.length ? .4 : 1), 0);
+    const cred = Math.min(1, good * .2 / 1.2); got += w * cred;
+    (cred >= .99 ? hit : miss).push({h, w, cred});
+  }
+  const coverage = got / tot;
+  const steady = Math.max(0, 1 - (all.reduce((a, x) => a + x.sm.shake, 0) / n) * 1.5);
+  const flawCount = {}; let flawW = 0;
+  for(const a of all){ if(a.sm.flaws.length){ flawW += Math.min(1, a.sm.flaws.reduce((q, id) => q + FLAWS.find(f => f.id === id).w, 0)); a.sm.flaws.forEach(id => flawCount[id] = (flawCount[id] || 0) + 1); } }
+  const flawScore = Math.max(0, 1 - Math.min(1, flawW / n * 3));
+  const avgLit = all.reduce((a, x) => a + x.sm.lit, 0) / n, light = Math.max(0, Math.min(1, (avgLit - .4) / .5));
+  const avgShot = secs / Math.max(1, act.length), pacing = avgShot < 1.5 ? avgShot / 1.5 : avgShot > 4 ? Math.max(0, 1 - (avgShot - 4) / 6) : 1;
+  const length = secs < 15 ? secs / 15 : secs > 60 ? Math.max(0, 1 - (secs - 60) / 60) : 1;
+  let sw = 0; for(let i = 1; i < act.length; i++) if(act[i].room !== act[i - 1].room) sw++;
+  const distinct = new Set(act.map(s => s.room)).size, extra = Math.max(0, sw - (distinct - 1));
+  const eff = 1 - Math.min(1, extra / Math.max(2, act.length) * 1.5);
+  const first = act[0], last = act[act.length - 1];
+  const hook = first && first.sub ? 1 : .4, ending = last && last.sub ? 1 : .5;
+  const flow = act.length ? .6 * eff + .25 * hook + .15 * ending : 0;
+  const style = .4 * (opts.music === persona.music ? 1 : opts.music === 'none' ? .3 : .35) + .3 * (opts.filter === persona.filter ? 1 : .5) + .3 * (opts.caps ? 1 : .5);
+  const parts = [
+    ['Features shown',   coverage, 30], ['Story flow', flow, 15], ['Steady camera', steady, 15], ['Clean frames', flawScore, 12],
+    ['Lighting', light, 8], ['Pacing', pacing, 8], ['Length', length, 7], ['Vibe match', style, 5]];
+  const score = Math.round(parts.reduce((a, [, v, w]) => a + v * w, 0));
+  return {score, parts, hit, miss, flawCount, steady, avgLit, secs, avgShot, extra, act, eff};
+}
+
+const USERS = ['homehunter22','kate.moves','dan_the_realtor','nestandcoffee','jules.j','zillow_addict','mia_in_miami','bigmike','soph.sells','casa.curious'];
+const FLAWSAY = {laundry:'is that a pile of laundry in the corner? 😬', dishes:'dirty dishes in the sink, come on lol', socks:'are those socks on the bedroom floor??', tbrush:'the bathroom counter is a mess 😅', trash:'trash cans in the backyard tour. bold.', dog:'WAIT is that a dog?? 🐕 sold, I want the dog'};
+function comments(ev){
+  const c = [], u = () => USERS[Math.floor(Math.random() * USERS.length)];
+  const add = (txt, good) => c.push({u:u(), txt, good});
+  ev.hit.filter(x => persona.fav.includes(x.h.id)).slice(0, 2).forEach(x => add(`That ${x.h.name.toLowerCase()} though 😍`, true));
+  ev.miss.filter(x => persona.fav.includes(x.h.id)).slice(0, 2).forEach(x => add(`Wait, where's the ${x.h.name.toLowerCase()}?? Didn't get a good look 👀`, false));
+  Object.entries(ev.flawCount).sort((a, b) => b[1] - a[1]).slice(0, 2).forEach(([id]) => add(FLAWSAY[id], id === 'dog'));
+  if(ev.steady < .6) add('got seasick halfway through 🤢 walk slower!', false);
+  if(ev.avgLit < .7) add('why is it so dark in there? turn the lights on!', false);
+  if(ev.secs > 70) add('too long, I dropped off around 0:40', false);
+  if(ev.secs < 12) add('that\'s it?? I wanted to see more of the house', false);
+  if(ev.extra > 1) add('the tour kept jumping around, I got lost', false);
+  if(opts.music === persona.music) add('this soundtrack is perfect 🔥', true); else if(opts.music === 'none') add('would be better with some music tbh', false); else add('the music doesn\'t really fit this house', false);
+  if(ev.act[0] && ev.act[0].sub) add('great hook, watched the whole thing', true);
+  return c.sort(() => Math.random() - .5).slice(0, 6);
+}
+
+function publish(){
+  if(!shots.some(s => s.on)){ alert('Turn at least one clip on!'); $('edit').classList.add('show'); return; }
+  const ev = evaluate(), sc = ev.score, grade = sc >= 90 ? 'S' : sc >= 80 ? 'A' : sc >= 70 ? 'B' : sc >= 55 ? 'C' : sc >= 40 ? 'D' : 'F';
+  const views = Math.round(200 + Math.pow(sc / 100, 2.2) * 48000 * (.8 + Math.random() * .4)), likes = Math.round(views * (.02 + sc / 100 * .08));
+  const offer = Math.round(asking * (.9 + .2 * sc / 100) / 1000) * 1000, pct = (offer / asking - 1) * 100;
+  const old = +(localStorage.getItem('rees_best') || 0); if(sc > old) try{ localStorage.setItem('rees_best', sc); }catch(e){}
+  tone(sc >= 70 ? 880 : 300, .3, 'triangle', .08, sc >= 70 ? 400 : -100);
+  $('edit').classList.remove('show'); phase = 'result';
+  $('result').innerHTML = `<div class="wrap">
+    <div style="display:flex;gap:24px;align-items:center;flex-wrap:wrap">
+      <div class="grade" style="color:${sc >= 70 ? 'var(--ok)' : sc >= 55 ? 'var(--warn)' : 'var(--bad)'}">${grade}</div>
+      <div><div style="font-size:30px;font-weight:800">${sc}/100</div><div class="mute">${persona.emoji} ${persona.name} ${sc >= 70 ? 'are excited!' : sc >= 55 ? 'are lukewarm.' : 'weren\'t impressed.'}</div>
+      <div class="mute">Personal best: ${Math.max(old, sc)}</div></div>
+      <div class="panel" style="margin-left:auto"><div class="mute">Asking $${asking.toLocaleString()}</div><div style="font-size:26px;font-weight:800">Offer: $${offer.toLocaleString()}</div>
+        <div style="color:${pct >= 0 ? 'var(--ok)' : 'var(--bad)'}">${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% vs asking</div><div class="mute">👁 ${views.toLocaleString()} views · ❤ ${likes.toLocaleString()}</div></div>
+    </div>
+    <div class="grid2" style="margin-top:16px">
+      <div class="panel bars"><h2>Scorecard</h2>${ev.parts.map(([n, v, w]) => `<div class="r"><span>${n}</span><div class="meter"><b style="width:${Math.round(v * 100)}%"></b></div><span class="mute">${Math.round(v * w)}/${w}</span></div>`).join('')}</div>
+      <div class="panel"><h2>💬 Comments</h2>${comments(ev).map(c => `<div class="cm"><b style="color:${c.good ? 'var(--ok)' : 'var(--warn)'}">@${c.u}</b> ${c.txt}</div>`).join('')}</div>
+    </div>
+    <div style="margin-top:16px;display:flex;gap:10px"><button id="bRe">✂ Re-edit</button><button class="pri" id="bNew">🏠 New listing</button></div>
+  </div>`;
+  $('result').classList.add('show');
+  $('bRe').onclick = () => { $('result').classList.remove('show'); phase = 'edit'; $('edit').classList.add('show'); };
+  $('bNew').onclick = () => { $('result').classList.remove('show'); showBrief(); };
+}
+
+// ---------- briefing ----------
+function showBrief(){
+  phase = 'brief'; newListing(); stopMusic();
+  $('brief').innerHTML = `<div class="wrap" style="padding-top:2vh">
+    <h1>REEL <span>ESTATE</span></h1>
+    <p class="mute" style="margin:6px 0 18px;font-size:17px">Walk the listing. Film it on your phone. Cut it into a reel that sells the house.</p>
+    <div class="grid2">
+      <div class="panel"><h2>🏡 New listing</h2>
+        <div style="font-size:28px;font-weight:800">$${asking.toLocaleString()}</div><div class="mute">3 bed · 2 bath · pool · "motivated seller"</div>
+        <h2 style="margin-top:16px">${persona.emoji} Your buyer: ${persona.name}</h2><div class="mute">${persona.desc}</div><div style="margin-top:4px">${persona.want}</div>
+        <div class="mute" style="margin-top:10px">Personal best: ${best0 || '—'}</div></div>
+      <div class="panel keys"><h2>🎮 How to play</h2>
+        <div><b>1. Shoot.</b> You have limited daylight. Tidy up mess, switch on lights, then film the features.</div>
+        <div style="margin:8px 0"><b>2. Edit.</b> Trim out the dog, the laundry and the wobbles. Pick music and a filter.</div>
+        <div><b>3. Post.</b> Buyers judge your reel — a great one gets offers over asking.</div>
+        <div style="margin-top:12px"><span>W A S D</span> move · <span>← →</span> / drag look · <span>SHIFT</span> run<br><span>SPACE</span> record · <span>E</span> tidy / lights · <span>ENTER</span> finish &amp; edit</div>
+        <div class="mute" style="margin-top:8px">Tip: walk slowly and pause on features — rushing makes footage shaky.</div></div>
+    </div>
+    <div style="margin-top:18px"><button class="pri" id="bGo">▶ Start the showing</button></div></div>`;
+  $('brief').classList.add('show');
+  $('bGo').onclick = () => { tone(660, .1); $('brief').classList.remove('show'); phase = 'shoot'; toast('Press SPACE to start recording. Turn on lights with E!'); };
+}
+
+// ---------- main loop ----------
+showBrief();
+let last = performance.now();
+(function loop(now){
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  update(dt);
+  if(phase === 'shoot' || phase === 'brief') render();
+  requestAnimationFrame(loop);
+})(last);
+window.__g = {get P(){ return P; }, get items(){ return items; }, get shots(){ return shots; }, get footage(){ return footage; }, set dl(v){ dl = v; }, get phase(){ return phase; }, toggleRec, finishShoot, lights: () => lights, publish};
+</script>
+</body>
+</html>
